@@ -1,0 +1,70 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Siapkan sumber project
+        id: src
+        shell: bash
+        run: |
+          set -e
+          DIR="."
+          if [ -f SoViewer.zip ]; then
+            ZIP="SoViewer.zip"
+          else
+            ZIP="$(ls -1 *.zip 2>/dev/null | head -n1 || true)"
+          fi
+          if [ -n "$ZIP" ]; then
+            echo "Memakai $ZIP"
+            rm -rf _src && mkdir _src
+            unzip -q "$ZIP" -d _src
+            DIR="_src"
+            COUNT="$(find _src -mindepth 1 -maxdepth 1 ! -name '__MACOSX' | wc -l)"
+            if [ "$COUNT" = "1" ]; then
+              ONE="$(find _src -mindepth 1 -maxdepth 1 ! -name '__MACOSX')"
+              if [ -d "$ONE" ]; then DIR="$ONE"; fi
+            fi
+          fi
+          if [ -f "$DIR/settings.gradle.kts" ] || [ -f "$DIR/settings.gradle" ]; then
+            echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Belum ada project Gradle. Upload SoViewer.zip ke root repo, lalu jalankan ulang."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.src.outputs.ok == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Siapkan Android SDK
+        if: steps.src.outputs.ok == 'true'
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;34.0.0" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.src.outputs.ok == 'true'
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build debug APK
+        if: steps.src.outputs.ok == 'true'
+        working-directory: ${{ steps.src.outputs.dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        if: steps.src.outputs.ok == 'true'
+        with:
+          name: SoViewer-debug-apk
+          path: ${{ steps.src.outputs.dir }}/app/build/outputs/apk/debug/*.apk
